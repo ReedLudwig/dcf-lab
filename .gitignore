@@ -1,0 +1,7 @@
+data/
+test_data/
+_site/
+__pycache__/
+*.pyc
+*.tmp
+desktop.ini

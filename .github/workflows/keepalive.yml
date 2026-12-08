@@ -1,0 +1,26 @@
+name: keepalive
+
+# GitHub pauses scheduled workflows in a repo with no commits for 60 days.
+# The price job never commits (its data lives in the Actions cache and on Pages),
+# so this writes today's date once a month to keep the schedule alive.
+on:
+  schedule:
+    - cron: "17 12 1 * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Commit the date
+        run: |
+          date -u +%Y-%m-%d > .github/keepalive
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/keepalive
+          git commit -m "keepalive $(date -u +%Y-%m-%d)" || exit 0
+          git push

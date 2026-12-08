@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DCF Lab</title>
+<meta name="description" content="Check a DCF against the market: odds, allocation and a quick market check.">
+<link rel="stylesheet" href="css/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%232370cd'/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="masthead">
+  <div class="wrap">
+    <div class="brand"><span class="mark" aria-hidden="true"></span><h1>DCF Lab</h1><span class="tag">check the story against the price</span></div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="odds" aria-selected="true">Odds<span class="sub">test a DCF</span></button>
+      <button role="tab" data-tab="alloc" aria-selected="false">Allocation<span class="sub">your holdings</span></button>
+      <button role="tab" data-tab="market" aria-selected="false">Market check<span class="sub">any ticker, no DCF</span></button>
+    </nav>
+  </div>
+</header>
+
+<main>
+<div class="wrap">
+
+<!-- ======================= ODDS ======================= -->
+<section class="tab" id="tab-odds">
+  <div class="fresh" data-fresh></div>
+  <div class="intro">
+    <div>
+      <h2>What are the odds your DCF is right?</h2>
+      <p>Drop in a DCF spreadsheet. We read its key inputs, then rerun it 5,000 times with those inputs nudged, mostly
+      inside your own bear-to-bull range. You get how often the stock comes out worth more than today's price, the growth
+      today's price already assumes, and a <b>reality check</b> against what the company actually reports.</p>
+      <p class="small muted">Your file never leaves this browser. Only the numbers we read are saved, on this device.</p>
+    </div>
+    <div class="drop" id="drop">
+      <strong>Drop an Excel or CSV DCF here</strong><br>
+      <span class="small">.xlsx, .xls, .xlsm or .csv - one or several files</span>
+      <div class="row">
+        <label class="btn primary" style="background:var(--accent);color:#fff;border-color:var(--accent)">Choose files<input type="file" id="file" accept=".xlsx,.xls,.xlsm,.csv" multiple hidden></label>
+        <button class="btn" id="try-sample">Try a sample DCF</button>
+      </div>
+    </div>
+  </div>
+  <div class="inline" style="justify-content:space-between">
+    <div class="small muted" id="odds-count"></div>
+    <div class="inline">
+      <button class="btn" id="odds-link">Copy a link to these results</button>
+      <button class="btn" id="odds-clear">Clear all</button>
+    </div>
+  </div>
+  <div id="odds-list"></div>
+</section>
+
+<!-- ======================= ALLOCATION ======================= -->
+<section class="tab" id="tab-alloc" hidden>
+  <div class="fresh" data-fresh></div>
+  <div class="intro">
+    <div>
+      <h2>Where is the money, and where is the risk?</h2>
+      <p>Type your group's holdings or your own, or paste a whole list. Using live prices and two years of daily prices,
+      we show where the money is, how this mix did against the market and each sector's fund, which stocks move together,
+      and how much of the portfolio's swings each stock causes.</p>
+    </div>
+    <div class="card">
+      <h3>Add holdings</h3>
+      <div class="inline" style="margin:8px 0 10px">
+        <span class="ac"><input type="text" id="h-ticker" placeholder="Ticker or company" autocomplete="off" style="width:190px"></span>
+        <input type="number" id="h-amt" placeholder="Amount" min="0" step="any" style="width:110px">
+        <select id="h-unit"><option value="sh">shares</option><option value="usd">dollars</option></select>
+        <button class="btn primary" id="h-add">Add</button>
+      </div>
+      <details>
+        <summary class="small" style="cursor:pointer">Paste a list</summary>
+        <p class="small muted" style="margin:6px 0">One per line: <code>UNP 120</code> means 120 shares, <code>BA $15000</code> means $15,000.</p>
+        <textarea id="h-paste" placeholder="UNP 120&#10;BA $15000&#10;DY 40"></textarea>
+        <div class="inline" style="margin-top:6px"><button class="btn" id="h-paste-go">Add these</button><span class="small muted" id="h-paste-msg"></span></div>
+      </details>
+    </div>
+  </div>
+  <div class="card" id="h-table-card">
+    <div class="inline" style="justify-content:space-between;margin-bottom:6px">
+      <h3>Holdings</h3>
+      <div class="inline"><button class="btn" id="plan-link">Copy a link to this plan</button><button class="btn" id="plan-clear">Clear</button></div>
+    </div>
+    <div id="h-table"></div>
+  </div>
+  <div id="alloc-out"></div>
+</section>
+
+<!-- ======================= MARKET CHECK ======================= -->
+<section class="tab" id="tab-market" hidden>
+  <div class="fresh" data-fresh></div>
+  <div class="intro">
+    <div>
+      <h2>Market check</h2>
+      <p>No DCF needed. Pick any covered stock to see how much cash it throws off for its price, how much growth today's
+      price already assumes, and how bumpy the ride has been.</p>
+    </div>
+    <div class="card">
+      <h3>Pick a stock</h3>
+      <div class="inline" style="margin-top:8px">
+        <span class="ac"><input type="text" id="m-ticker" placeholder="Ticker or company" autocomplete="off" style="width:240px"></span>
+        <button class="btn primary" id="m-go">Check</button>
+      </div>
+    </div>
+  </div>
+  <div id="market-out"></div>
+</section>
+
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Prices and company data come from Yahoo Finance and can be late or wrong. DCF Lab is for research and discussion only, not investment advice.</span>
+    <span id="foot-status"></span>
+  </div>
+</footer>
+
+<div class="tip" id="tip" hidden></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script src="js/common.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/dcf.js"></script>
+<script src="js/parse.js"></script>
+<script src="js/odds.js"></script>
+<script src="js/alloc.js"></script>
+<script src="js/market.js"></script>
+</body>
+</html>
