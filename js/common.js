@@ -218,6 +218,7 @@ DL.renderFresh = () => {
 
 /* ------------------------------------------------------------------ glossary + tooltips */
 DL.GLOSSARY = {
+  bl: "Black-Litterman: starts from the returns that would make a mix the best one, then blends in your own views (how much more bullish you are on a stock or sector, and how sure you are).",
   dcf: "Discounted cash flow: adds up the cash a company should make in future years, shrunk back to today's dollars.",
   fcf: "Free cash flow: cash from the business after paying for equipment and buildings. What could go to owners.",
   ttm: "Trailing 12 months: the last four reported quarters added up.",
