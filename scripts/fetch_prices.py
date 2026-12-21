@@ -624,6 +624,11 @@ def main(argv=None):
 
     seed_from(args.seed_from, data_dir, tickers)
     prices_old = read_json(data_dir / "prices.json", {})
+    # Several triggers (schedule + the self-chaining run) can land close together: skip
+    # if the published prices are already under 12 minutes old.
+    age = now - int(prices_old.get("generated_t") or 0)
+    if not args.force and age < 12 * 60:
+        return gh_output(False, f"prices published {age // 60} min ago; nothing to do")
     state = read_json(data_dir / "state.json", {})
     raw_fund = read_json(data_dir / "raw_fund.json", {})
     y = Yahoo()
@@ -659,6 +664,17 @@ def main(argv=None):
                 write_json(data_dir / "history" / hist_name("SPY"), spy)
         calendar = spy.get("d") or []
         status["latest_close"] = last_close
+        # Tickers whose own price missed 2+ market closes (usually bought out or delisted):
+        # list them so they can be dropped from tickers.txt / sectors.json.
+        stopped = {}
+        for t in tickers:
+            pt = (prices.get(t) or {}).get("t")
+            pday = mc.now_eastern(dt.datetime.fromtimestamp(pt, dt.timezone.utc)).date().isoformat() if pt else ""
+            if sum(1 for d in calendar if d > pday) >= 2:
+                stopped[t] = f"last price {pday or 'never'}"
+        if stopped:
+            status["stopped_trading"] = stopped
+            log(f"Stopped trading (no price for 2+ closes): {', '.join(sorted(stopped))}")
         log(f"SPY history {st}; latest market close {last_close}")
         if not last_close:
             raise Stop("no SPY history")

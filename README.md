@@ -52,7 +52,7 @@ Every tab shows when its prices are from. During market hours it warns if they a
 
 ## How prices stay fresh
 
-`.github/workflows/prices.yml` runs `scripts/fetch_prices.py` about every 30 minutes on weekdays from 13:00 to 21:30 UTC. That window covers 9:30-16:00 New York time in both summer and winter. The script skips runs outside the session and on NYSE holidays (worked out by rule, plus a check that SPY actually traded today). GitHub often starts scheduled runs a few minutes late.
+`.github/workflows/prices.yml` runs `scripts/fetch_prices.py` about every 30 minutes on weekdays from 13:00 to 21:30 UTC. That window covers 9:30-16:00 New York time in both summer and winter. The script skips runs outside the session and on NYSE holidays (worked out by rule, plus a check that SPY actually traded today). GitHub drops many scheduled runs (at a plain "every 30 minutes" it ran about twice a day), so the schedule uses off-peak minutes (:07 and :37) and mainly starts the day. After each run a second job waits until about 30 minutes after the run began, then starts the workflow again, but only if the market is still open and no newer run is already going. A run that finds prices published less than 12 minutes ago does nothing. Tickers with no new price for 2+ market closes (usually bought out) are listed under `stopped_trading` in `data/status.json`, so they can be removed from `tickers.txt` and `sectors.json`.
 
 Each run:
 1. **Prices.** Gets current prices for every ticker, the 10-year Treasury yield (`^TNX`) and any FX rates needed, 20 per request from Yahoo's public chart endpoint. After 3 refused batches it stops and publishes nothing, so the last published data stays up.
