@@ -60,23 +60,26 @@
   <div class="intro">
     <div>
       <h2>Where is the money, and where is the risk?</h2>
-      <p>Type your group's holdings or your own, or paste a whole list. Using live prices and two years of daily prices,
+      <p>Type your group's holdings or your own, or paste a whole list. Using the latest prices and two years of daily closes,
       we show where the money is, how this mix did against the market and each sector's fund, which stocks move together,
-      and how much of the portfolio's swings each stock causes.</p>
+      and how much of the portfolio's swings each stock causes. Then compare other ways to split the money, tilted by
+      your own views, with the trades to get there.</p>
+      <p class="small muted">Your holdings are saved on this device only. They leave it only if you share a plan link.</p>
     </div>
     <div class="card">
       <h3>Add holdings</h3>
       <div class="inline" style="margin:8px 0 10px">
-        <span class="ac"><input type="text" id="h-ticker" placeholder="Ticker or company" autocomplete="off" style="width:190px"></span>
-        <input type="number" id="h-amt" placeholder="Amount" min="0" step="any" style="width:110px">
-        <select id="h-unit"><option value="sh">shares</option><option value="usd">dollars</option></select>
+        <span class="ac"><input type="text" id="h-ticker" placeholder="Ticker or company" aria-label="Ticker or company" autocomplete="off" style="width:190px"></span>
+        <input type="number" id="h-amt" placeholder="Amount" aria-label="Amount" min="0" step="any" style="width:110px">
+        <select id="h-unit" aria-label="Shares or dollars"><option value="sh">shares</option><option value="usd">dollars</option></select>
         <button class="btn primary" id="h-add">Add</button>
       </div>
+      <div class="small muted" id="h-msg" role="status" aria-live="polite" style="margin-bottom:6px"></div>
       <details>
         <summary class="small" style="cursor:pointer">Paste a list</summary>
-        <p class="small muted" style="margin:6px 0">One per line: <code>UNP 120</code> means 120 shares, <code>BA $15000</code> means $15,000, <code>CASH 5000</code> means $5,000 of cash.</p>
-        <textarea id="h-paste" placeholder="UNP 120&#10;BA $15000&#10;DY 40&#10;CASH 5000"></textarea>
-        <div class="inline" style="margin-top:6px"><button class="btn" id="h-paste-go">Add these</button><span class="small muted" id="h-paste-msg"></span></div>
+        <p class="small muted" style="margin:6px 0">One per line: <code>UNP 120</code> means 120 shares, <code>BA $15,000</code> means $15,000 of Boeing, <code>CASH 5,000</code> means $5,000 of cash.</p>
+        <textarea id="h-paste" aria-label="Holdings, one per line" placeholder="UNP 120&#10;BA $15,000&#10;DY 40&#10;CASH 5,000"></textarea>
+        <div class="inline" style="margin-top:6px"><button class="btn" id="h-paste-go">Add these</button><span class="small muted" id="h-paste-msg" role="status" aria-live="polite"></span></div>
       </details>
     </div>
   </div>
