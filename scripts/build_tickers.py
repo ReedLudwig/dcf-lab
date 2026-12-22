@@ -131,6 +131,9 @@ def main():
     except Refused as e:
         print(f"  Yahoo refused ({e}); keeping index names and all symbols.")
         unknown = []
+    if len(unknown) > 0.05 * len(syms):
+        raise SystemExit(f"Yahoo didn't recognise {len(unknown)} of {len(syms)} symbols, which looks like a bad "
+                         "answer rather than delistings - stopping so tickers.txt isn't damaged.")
     for s in unknown:
         print(f"  Yahoo doesn't know {s} - left out")
         info.pop(s, None)

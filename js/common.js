@@ -26,7 +26,7 @@ DL.money = (x, digits) => {
   if (a >= 1e3) return `${s}$${(a / 1e3).toFixed(d)}K`;
   return `${s}$${a.toFixed(2)}`;
 };
-DL.price = (x) => (DL.isNum(x) ? "$" + x.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "n/a");
+DL.price = (x) => (DL.isNum(x) ? (x < 0 ? "-$" : "$") + Math.abs(x).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "n/a");
 DL.pct = (x, d) => (DL.isNum(x) ? (x * 100).toFixed(d == null ? 1 : d) + "%" : "n/a");
 DL.pctSigned = (x, d) => (DL.isNum(x) ? (x >= 0 ? "+" : "") + (x * 100).toFixed(d == null ? 1 : d) + "%" : "n/a");
 DL.count = (x) => {
@@ -173,6 +173,15 @@ DL.livePrice = (t) => {
   const behind = DL.isNum(ref) && DL.isNum(P.t) ? ref - P.t : 0;
   return { p: P.p, t: P.t, ageSec: Date.now() / 1000 - P.t, behindSec: behind, stale: behind > 6 * 3600 };
 };
+/* Yahoo sometimes stops sending a company's debt (often because it was paid off) while cash
+   keeps updating. Days the debt figure is behind the cash figure, or 0 when they match. */
+DL.debtLag = (co) => {
+  if (!co || !co.debt_asof || !co.cash_asof) return 0;
+  const days = (Date.parse(co.cash_asof) - Date.parse(co.debt_asof)) / 86400e3;
+  return days > 100 ? Math.round(days) : 0;
+};
+/* "last price 2026-12-08" for a ticker the job flagged as no longer trading, else null. */
+DL.stoppedTrading = (t) => (DL.data.status && DL.data.status.stopped_trading && DL.data.status.stopped_trading[t]) || null;
 DL.marketRate = () => {
   const p = DL.data.prices;
   const tnx = p && p.tnx && DL.isNum(p.tnx.y) ? p.tnx.y / 100 : null;
@@ -182,6 +191,7 @@ DL.marketRate = () => {
 DL.priceNote = (t) => {
   const lp = DL.livePrice(t);
   if (!lp) return `<span class="pill warn">no price</span>`;
+  if (DL.stoppedTrading(t)) return `<span class="pill warn" title="No new price for two or more market days. Usually the company was bought or delisted.">stopped trading? ${DL.esc(DL.stoppedTrading(t))}</span>`;
   if (lp.stale) return `<span class="pill warn" title="Yahoo didn't send a new price, so this is the last one we had">price from ${DL.esc(DL.whenET(lp.t))} (${DL.age(lp.behindSec)} old)</span>`;
   return "";
 };
@@ -202,7 +212,7 @@ DL.renderFresh = () => {
       `<span>Daily history through the ${DL.esc(DL.niceDate(p.latest_close))} close</span>` +
       `<span>Market ${open ? "open now" : "closed now"}</span>` +
       (p.tnx && DL.isNum(p.tnx.y) ? `<span>${DL.term("tnx", "10-yr Treasury")} ${p.tnx.y.toFixed(2)}%</span>` : "");
-    if (stale) banner = `<div class="banner warn"><span class="ico">!</span><div>These prices are <b>${DL.age(age)}</b> old and the market is open. The update job normally runs every 30 minutes; GitHub sometimes delays it. Numbers below use the older prices.</div></div>`;
+    if (stale) banner = `<div class="banner warn"><span class="ico">!</span><div>These prices are <b>${DL.age(age)}</b> old and the market is open. The update job is meant to run every 30 minutes, but GitHub often starts it hours late. Numbers below use the older prices.</div></div>`;
   }
   DL.$$("[data-fresh]").forEach((el) => {
     el.className = "fresh" + (stale ? " stale" : "");
@@ -235,6 +245,7 @@ DL.GLOSSARY = {
   fcfyield: "Free cash flow yield: free cash flow divided by market value. Like an earnings yield, but in cash.",
   mcap: "Market value (market cap): share price times number of shares - what the stock market says the company is worth.",
   ev: "Enterprise value: market value plus net debt - the price of the whole business, owners and lenders together.",
+  unlevered: "Cash flow before interest: free cash flow with after-tax interest added back (21% tax). It belongs to lenders and shareholders together, so it is the right match for enterprise value.",
   reverse: "Reverse DCF: instead of guessing growth to get a value, start from today's price and solve for the growth it needs.",
   vol: "Volatility: how much the price typically swings in a year. 20% means a normal year lands within about +/-20%.",
   beta: "Beta: how much the stock moves when the whole market moves 1%. 1.0 = in step, above 1 = moves more.",
@@ -344,7 +355,7 @@ DL.hashParams = () => {
   const out = {};
   location.hash.replace(/^#/, "").split("&").forEach((kv) => {
     const i = kv.indexOf("=");
-    if (i > 0) out[decodeURIComponent(kv.slice(0, i))] = decodeURIComponent(kv.slice(i + 1));
+    try { if (i > 0) out[decodeURIComponent(kv.slice(0, i))] = decodeURIComponent(kv.slice(i + 1)); } catch (e) { /* damaged link: skip that part */ }
   });
   return out;
 };
@@ -365,13 +376,22 @@ DL.store = {
 /* ------------------------------------------------------------------ tabs */
 DL.tabHooks = {};
 DL.showTab = (name) => {
-  DL.$$("nav.tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
+  if (!DL.$$("section.tab").some((s) => s.id === "tab-" + name)) return; // unknown name in a link
+  DL.$$("nav.tabs button").forEach((b) => { const on = b.dataset.tab === name; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; });
   DL.$$("section.tab").forEach((s) => (s.hidden = s.id !== "tab-" + name));
   if (DL.tabHooks[name]) DL.tabHooks[name]();
 };
 document.addEventListener("click", (e) => {
   const b = e.target.closest && e.target.closest("nav.tabs button");
   if (b) DL.showTab(b.dataset.tab);
+});
+// Left/right arrows move between tabs, as screen readers and keyboard users expect.
+document.addEventListener("keydown", (e) => {
+  const b = e.target.closest && e.target.closest("nav.tabs button");
+  if (!b || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
+  const all = DL.$$("nav.tabs button"), next = all[(all.indexOf(b) + (e.key === "ArrowRight" ? 1 : all.length - 1)) % all.length];
+  DL.showTab(next.dataset.tab);
+  next.focus();
 });
 DL.ready.then(() => {
   DL.renderFresh();

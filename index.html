@@ -36,9 +36,9 @@
     </div>
     <div class="drop" id="drop">
       <strong>Drop an Excel or CSV DCF here</strong><br>
-      <span class="small">.xlsx, .xls, .xlsm or .csv - one or several files</span>
+      <span class="small">.xlsx, .xls, .xlsm or .csv, one or several files</span>
       <div class="row">
-        <label class="btn primary" style="background:var(--accent);color:#fff;border-color:var(--accent)">Choose files<input type="file" id="file" accept=".xlsx,.xls,.xlsm,.csv" multiple hidden></label>
+        <label class="btn primary">Choose files<input type="file" id="file" accept=".xlsx,.xls,.xlsm,.csv" multiple hidden></label>
         <button class="btn" id="try-sample">Try a sample DCF</button>
       </div>
     </div>
@@ -50,6 +50,7 @@
       <button class="btn" id="odds-clear">Clear all</button>
     </div>
   </div>
+  <div id="odds-msg" role="status" aria-live="polite"></div>
   <div id="odds-list"></div>
 </section>
 
@@ -121,7 +122,7 @@
 
 <div class="tip" id="tip" hidden></div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script src="js/common.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/dcf.js"></script>

@@ -16,9 +16,12 @@
   };
   C.niceTicks = niceTicks;
 
+  /* Draw at the size the chart has on the page, so text stays readable on a phone. */
+  const widthOf = (el, opt) => opt.width || Math.max(320, Math.min(1080, Math.round(el.clientWidth) || 760));
+
   /* Line chart over dates. series: [{name, color, points: [[iso, value], ...], dash}] */
   C.line = (el, opt) => {
-    const W = opt.width || 760, H = opt.height || 260, m = { l: 48, r: 14, t: 10, b: 26 };
+    const W = widthOf(el, opt), H = opt.height || 260, m = { l: 48, r: 14, t: 10, b: 26 };
     const series = opt.series.filter((s) => s.points && s.points.length);
     el.innerHTML = "";
     if (!series.length) { el.innerHTML = `<div class="empty">No price history yet.</div>`; return; }
@@ -38,8 +41,8 @@
     svg += `</g>`;
     if (opt.baseline != null) svg += `<line class="base" x1="${m.l}" x2="${W - m.r}" y1="${y(opt.baseline)}" y2="${y(opt.baseline)}"/>`;
     // x labels: first of each quarter-ish
-    const step = Math.max(1, Math.round(n / 6));
-    for (let i = 0; i < n; i += step) {
+    const step = Math.max(1, Math.round(n / Math.max(3, Math.min(7, Math.floor(W / 95)))));
+    for (let i = 0; i < n && x(i) < W - m.r - 16; i += step) {
       const d = dates[i];
       svg += `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === 0 ? "start" : "middle"}">${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+d.slice(5, 7) - 1]} ${d.slice(2, 4)}</text>`;
     }
@@ -73,12 +76,12 @@
     hit.addEventListener("mouseleave", () => { xh.setAttribute("visibility", "hidden"); DL.hideTip(); });
   };
 
-  const legend = (series) => `<div class="legend">${series.map((s) => `<span><i style="background:${s.color}"></i>${DL.esc(s.name)}</span>`).join("")}</div>`;
+  const legend = (series) => `<div class="legend">${series.map((s) => `<span><i style="background:${s.dash ? `repeating-linear-gradient(90deg, ${s.color} 0 4px, transparent 4px 7px)` : s.color}"></i>${DL.esc(s.name)}</span>`).join("")}</div>`;
   C.legend = legend;
 
   /* Histogram of simulated values with a marker line (today's price). */
   C.hist = (el, opt) => {
-    const W = opt.width || 760, H = opt.height || 210, m = { l: 14, r: 14, t: 22, b: 26 };
+    const W = widthOf(el, opt), H = opt.height || 230, m = { l: 14, r: 14, t: 30, b: 26 };
     const v = opt.values.filter(DL.isNum).slice().sort((a, b) => a - b);
     el.innerHTML = "";
     if (v.length < 10) { el.innerHTML = `<div class="empty">Not enough valid runs to draw.</div>`; return; }
@@ -86,14 +89,15 @@
     let lo = v[Math.floor(v.length * 0.01)], hi = v[Math.floor(v.length * 0.99)];
     if (DL.isNum(opt.marker)) { lo = Math.min(lo, opt.marker); hi = Math.max(hi, opt.marker); }
     if (!(hi > lo)) hi = lo + 1;
-    const bins = opt.bins || 40, bw = (hi - lo) / bins, counts = new Array(bins).fill(0);
-    v.forEach((x) => { const k = Math.floor((x - lo) / bw); if (k >= 0 && k < bins) counts[k]++; else if (k >= bins) counts[bins - 1]++; else counts[0]++; });
+    const bins = opt.bins || (W < 520 ? 24 : 40), bw = (hi - lo) / bins, counts = new Array(bins).fill(0);
+    let off = 0; // runs beyond the drawn range: counted and stated, not piled into the end bars
+    v.forEach((x) => { const k = x === hi ? bins - 1 : Math.floor((x - lo) / bw); if (k >= 0 && k < bins) counts[k]++; else off++; });
     const maxC = Math.max(...counts);
     const x = (val) => m.l + ((val - lo) / (hi - lo)) * (W - m.l - m.r);
     const yh = (c) => (c / maxC) * (H - m.t - m.b);
     const fmt = opt.format || DL.price;
     const gap = 2, colW = (W - m.l - m.r) / bins;
-    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Spread of the 5,000 values">`;
+    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Spread of the ${v.length.toLocaleString()} values">`;
     counts.forEach((c, k) => {
       const x0 = m.l + k * colW + gap / 2, w = Math.max(1, colW - gap), h = yh(c);
       const mid = lo + (k + 0.5) * bw;
@@ -102,14 +106,14 @@
       svg += `<rect x="${x0.toFixed(1)}" y="${(H - m.b - h).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${Math.min(3, w / 2)}" fill="${above ? "var(--series-1)" : "#bcd3f2"}" data-tip="${DL.esc(`${fmt(lo + k * bw)} to ${fmt(lo + (k + 1) * bw)}: ${pctTxt}% of runs`)}"/>`;
     });
     svg += `<line class="base" x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}"/>`;
-    niceTicks(lo, hi, 6).forEach((t) => { svg += `<text x="${x(t)}" y="${H - 8}" text-anchor="middle">${fmt(t).replace(/\.00$/, "")}</text>`; });
+    niceTicks(lo, hi, W < 520 ? 4 : 6).filter((t) => x(t) > m.l + 10 && x(t) < W - m.r - 10).forEach((t) => { svg += `<text x="${x(t)}" y="${H - 8}" text-anchor="middle">${fmt(t).replace(/\.00$/, "")}</text>`; });
     if (DL.isNum(opt.marker)) {
       const mx = x(opt.marker);
-      svg += `<line x1="${mx}" x2="${mx}" y1="${m.t - 6}" y2="${H - m.b}" stroke="var(--ink)" stroke-width="1.5"/>`;
-      svg += `<text x="${mx + (mx > W * 0.75 ? -6 : 6)}" y="${m.t + 2}" text-anchor="${mx > W * 0.75 ? "end" : "start"}" style="fill:var(--ink);font-weight:600">${DL.esc(opt.markerLabel || "today")}</text>`;
+      svg += `<line x1="${mx}" x2="${mx}" y1="${m.t - 22}" y2="${H - m.b}" stroke="var(--ink)" stroke-width="1.5"/>`;
+      svg += `<text x="${mx + (mx > W * 0.75 ? -6 : 6)}" y="${m.t - 12}" text-anchor="${mx > W * 0.75 ? "end" : "start"}" style="fill:var(--ink);font-weight:600">${DL.esc(opt.markerLabel || "today")}</text>`;
     }
     svg += `</svg>`;
-    el.innerHTML = `<div class="legend"><span><i class="box" style="background:var(--series-1)"></i>worth more than today's price</span><span><i class="box" style="background:#bcd3f2"></i>worth less</span></div><div class="chart">${svg}</div>`;
+    el.innerHTML = `<div class="legend"><span><i class="box" style="background:var(--series-1)"></i>worth more than today's price</span><span><i class="box" style="background:#bcd3f2"></i>worth less</span>${off ? `<span>${((off / v.length) * 100).toFixed(0)}% of runs fall outside the chart</span>` : ""}</div><div class="chart">${svg}</div>`;
   };
 
   /* Horizontal bars in HTML. rows: [{label, value, text, color, tip}] */

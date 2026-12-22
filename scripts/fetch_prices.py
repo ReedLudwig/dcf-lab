@@ -120,6 +120,13 @@ def read_tickers(path):
     return out
 
 
+def _et_day(epoch):
+    """New York calendar day of a timestamp, '' when there is none."""
+    if not epoch:
+        return ""
+    return mc.now_eastern(dt.datetime.fromtimestamp(epoch, dt.timezone.utc)).date().isoformat()
+
+
 def hist_name(t):
     return re.sub(r"[^A-Z0-9\-]", "_", t.upper()) + ".json"
 
@@ -354,6 +361,17 @@ def pick(ts, *names):
     return []
 
 
+def newest(ts, *names):
+    """The most recently dated entry among several versions of one figure (earlier names
+    win ties). Yahoo sometimes stops updating the trailing version but not the yearly one."""
+    best = None
+    for n in names:
+        e = latest((ts or {}).get(n) or [])
+        if e and (best is None or e[0] > best[0]):
+            best = e
+    return best
+
+
 def clean_ratio(num, den):
     """A real split is a small whole-number ratio (2:1, 3:2, 8:1, 1:10...). Yahoo lists
     spin-offs as odd 'splits' like 1.0434:1 - those are ignored."""
@@ -421,16 +439,17 @@ def derive_company(t, raw, price, hist_meta, state, now):
     if fin_cur and fin_cur != "USD":
         notes.append(f"Reports in {fin_cur}; converted to US dollars at today's rate")
 
-    fcf_s = pick(ts, "trailingFreeCashFlow")
-    out["fcf_ttm"], out["fcf_asof"] = usd(latest(fcf_s) or latest(pick(ts, "annualFreeCashFlow")), "Free cash flow")
-    rev_t = pick(ts, "trailingTotalRevenue", "trailingOperatingRevenue")
+    out["fcf_ttm"], out["fcf_asof"] = usd(newest(ts, "trailingFreeCashFlow", "annualFreeCashFlow"), "Free cash flow")
     rev_a = pick(ts, "annualTotalRevenue", "annualOperatingRevenue")
-    out["rev_ttm"], out["rev_asof"] = usd(latest(rev_t) or latest(rev_a), "Revenue")
-    out["debt"], out["debt_asof"] = usd(latest(pick(ts, "quarterlyTotalDebt", "annualTotalDebt")), "Debt")
-    out["cash"], out["cash_asof"] = usd(latest(pick(ts, "quarterlyCashCashEquivalentsAndShortTermInvestments",
-                                                    "annualCashCashEquivalentsAndShortTermInvestments",
-                                                    "quarterlyCashAndCashEquivalents")), "Cash")
-    out["interest"], _ = usd(latest(pick(ts, "trailingInterestExpense", "annualInterestExpense")), "Interest expense")
+    out["rev_ttm"], out["rev_asof"] = usd(
+        newest(ts, "trailingTotalRevenue", "annualTotalRevenue")
+        or newest(ts, "trailingOperatingRevenue", "annualOperatingRevenue"), "Revenue")
+    out["debt"], out["debt_asof"] = usd(newest(ts, "quarterlyTotalDebt", "annualTotalDebt"), "Debt")
+    out["cash"], out["cash_asof"] = usd(
+        newest(ts, "quarterlyCashCashEquivalentsAndShortTermInvestments",
+               "annualCashCashEquivalentsAndShortTermInvestments")
+        or newest(ts, "quarterlyCashAndCashEquivalents"), "Cash")
+    out["interest"], out["interest_asof"] = usd(newest(ts, "trailingInterestExpense", "annualInterestExpense"), "Interest expense")
     out["net_debt"] = (out["debt"] - out["cash"]) if (out["debt"] is not None and out["cash"] is not None) else None
 
     # history for growth (converted at today's rate, so growth is in local-currency terms)
@@ -461,6 +480,9 @@ def derive_company(t, raw, price, hist_meta, state, now):
     if m and now - int(m.get("t") or 0) > MCAP_MAX_AGE_S:
         m = None
     implied = (m["mcap"] / m["p"]) if (m and m.get("p")) else None
+    if implied:  # the saved market value can be a week old: a split since then changes the count
+        saved_on = mc.now_eastern(dt.datetime.fromtimestamp(int(m["t"]), dt.timezone.utc)).date().isoformat()
+        implied, _applied = split_adjust(implied, saved_on, (hist_meta or {}).get("s"))
 
     if implied:
         out["mcap_asof"] = m["t"]
@@ -610,6 +632,9 @@ def main(argv=None):
 
     if args.seed_only:
         seed_from(args.seed_from, data_dir, tickers)
+        if not read_json(data_dir / "prices.json", {}).get("prices"):
+            # publishing now would replace the live data with nothing
+            return gh_output(False, "no saved data could be restored; not republishing")
         return gh_output(True, "code pushed; republishing the data we have")
 
     # Quiet days: weekends, NYSE holidays and outside the session -> keep the last data.
@@ -639,6 +664,8 @@ def main(argv=None):
         # ---- 1. prices
         prices, tnx, fresh = fetch_prices(y, tickers, fx_needed, state, refusals, prices_old)
         status["prices_fresh"] = fresh
+        newest_day = max((_et_day(p.get("t")) for p in prices.values()), default="")
+        status["prices_same_day"] = sum(1 for t in tickers if _et_day((prices.get(t) or {}).get("t")) == newest_day)
         log(f"Prices: {fresh}/{len(tickers)} fresh; 10-yr Treasury {tnx and tnx.get('y')}%")
         spy_t = (prices.get("SPY") or {}).get("t")
         spy_refreshed = spy_t != ((prices_old.get("prices") or {}).get("SPY") or {}).get("t")
@@ -668,10 +695,9 @@ def main(argv=None):
         # list them so they can be dropped from tickers.txt / sectors.json.
         stopped = {}
         for t in tickers:
-            pt = (prices.get(t) or {}).get("t")
-            pday = mc.now_eastern(dt.datetime.fromtimestamp(pt, dt.timezone.utc)).date().isoformat() if pt else ""
+            pday = _et_day((prices.get(t) or {}).get("t"))
             if sum(1 for d in calendar if d > pday) >= 2:
-                stopped[t] = f"last price {pday or 'never'}"
+                stopped[t] = f"last price {pday}" if pday else "no price from Yahoo"
         if stopped:
             status["stopped_trading"] = stopped
             log(f"Stopped trading (no price for 2+ closes): {', '.join(sorted(stopped))}")
@@ -741,11 +767,12 @@ def main(argv=None):
                 except Refused as e:
                     refusals.add(f"market values {due_now[i]}..: {e}")
 
-            arrived = []
+            arrived, no_answer = [], []
 
             def do_fund(t):
                 ts = fetch_fundamentals(y, t)
                 if ts is None:
+                    no_answer.append(t)
                     return
                 q = quotes.get(t) or {}
                 if _num(q.get("marketCap")):
@@ -758,7 +785,9 @@ def main(argv=None):
                     rec["ts"] = raw_fund[t].get("ts") or {}  # empty answer: keep last numbers
                 raw_fund[t] = rec
 
-            fdone = run_batches(due_now, do_fund, "financials")
+            fdone = run_batches(due_now, do_fund, "financials") - len(no_answer)
+            if no_answer:
+                status["financials_no_answer"] = sorted(no_answer)
             mcap_arrived = len(arrived)
             status["financials_updated"] = fdone
             status["financials_left"] = len(fund_due) - fdone

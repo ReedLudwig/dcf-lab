@@ -2,6 +2,7 @@ data/
 test_data/
 _site/
 __pycache__/
+.claude/
 *.pyc
 *.tmp
 desktop.ini

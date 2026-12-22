@@ -16,16 +16,17 @@ A free website for checking a stock story against the market. It's plain HTML an
   - diluted shares;
   - net debt;
   - bear/bull cases, if the sheet has them (Bear/Base/Bull columns, or sheets with those names).
-- It reruns the DCF 5,000 times. Each run moves growth, margin, discount rate and terminal growth. The analyst's bear and bull cases are the 10th and 90th percentiles, so about 8 in 10 runs stay inside their own range.
+- Cells can state their own unit (`$1.1B`, `610M`). Year headers can be `2026E`, `FY26E`, plain years or dates. Anything the page has to assume is listed under "What we read from your file".
+- It reruns the DCF 5,000 times. The same inputs always give the same odds. Each run moves growth, margin, discount rate and terminal growth. The analyst's bear and bull cases are the 10th and 90th percentiles, so about 8 in 10 runs stay inside their own range.
 - It shows how often the stock comes out worth more than the live price, and the growth today's price implies.
 - **Reality check.** It compares the sheet's inputs with what the company reports:
   - shares;
   - net debt;
-  - trailing free cash flow;
+  - trailing free cash flow, as reported (after interest) and before after-tax interest, which is what most DCFs forecast;
   - past revenue growth;
-  - the discount rate against a market-based rate (10-year Treasury + 5% equity premium);
+  - the discount rate against a market-based rate (10-year Treasury + 5% equity premium). That rate is for shareholders' money, so a company with cheap debt can fairly sit a point or so below it;
   - terminal growth.
-- Stale shares or net debt can be fixed with one click.
+- Stale shares or net debt can be fixed with one click. If Yahoo's debt figure is much older than its cash figure, the page says so and offers no fix.
 - Every number it read is shown with the cell it came from, and you can edit any of them.
 - The research tool's Excel files include a `DCF_Lab` sheet the page reads exactly. Its PDFs include the same odds and an "Open in DCF Lab" link.
 - "Copy a link to these results" puts the numbers in the URL.
@@ -42,7 +43,7 @@ A free website for checking a stock story against the market. It's plain HTML an
 
 **3. Market check (no DCF needed).** For any covered ticker it shows:
 - trailing-12-month free cash flow as a share of market value, against the sector median;
-- a reverse DCF: the yearly cash-flow growth over 10 years that today's price needs at a market-based required return, against the company's revenue and FCF growth over up to the last 3 years;
+- a reverse DCF: the yearly cash-flow growth over 10 years that today's price needs at a market-based required return (free cash flow plus after-tax interest against enterprise value; for financial companies, free cash flow against market value), against the company's revenue and FCF growth over up to the last 3 years;
 - volatility, beta and biggest drop;
 - a two-year chart against SPY and the sector fund;
 - the balance sheet;
@@ -92,19 +93,34 @@ To rebuild the whole list from the latest Russell 1000 (iShares IWB holdings) an
 ## Run it on your own computer
 
 ```
-python scripts/fetch_prices.py --force --tickers SPY,XLI,UNP,DY,BA
-python -m http.server 8790
+python scripts/preview.py
 ```
 
-Then open http://localhost:8790. `--force` runs even when the market is closed. Drop `--tickers` to fetch everything.
+Then open http://localhost:8790. The pages come from this folder and the data comes from the live site. To test the data job itself, run it into a separate folder:
+
+```
+python scripts/fetch_prices.py --force --tickers SPY,XLI,UNP,DY,BA --data-dir test_data
+```
+
+`--force` runs even when the market is closed. `preview.py --local` shows this folder's own `data/` instead of the live data.
+
+## Tests
+
+```
+python -m unittest discover tests
+```
+
+checks the data job offline. For the DCF engine and the spreadsheet reader, start `preview.py` and open http://localhost:8790/tests/.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `index.html`, `css/style.css`, `js/*.js` | The site. `dcf.js` is the DCF and Monte Carlo engine; `parse.js` reads spreadsheets (SheetJS from cdnjs); `odds.js`, `alloc.js`, `market.js` are the tabs |
+| `index.html`, `css/style.css`, `js/*.js` | The site. `dcf.js` is the DCF and Monte Carlo engine; `parse.js` reads spreadsheets (SheetJS 0.20.3 from its own CDN, checked by hash); `odds.js`, `alloc.js`, `market.js` are the tabs |
 | `scripts/fetch_prices.py` | The data job (standard library only) |
 | `scripts/yahoo.py`, `scripts/marketclock.py` | Yahoo client; US Eastern time, DST and NYSE holidays without tzdata |
 | `scripts/build_tickers.py` | Rebuilds `tickers.txt` and `sectors.json` |
+| `scripts/preview.py` | Local preview with the live data |
+| `tests/` | Tests for the data job (Python) and the page's maths and reader (browser) |
 | `samples/` | Sample DCFs for the "Try a sample" button |
-| `.github/workflows/` | `prices.yml` (every 30 min) and `keepalive.yml` (monthly) |
+| `.github/workflows/` | `prices.yml` (aims for every 30 min) and `keepalive.yml` (monthly) |

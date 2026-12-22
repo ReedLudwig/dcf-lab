@@ -25,7 +25,8 @@
       // explicit FCFs: scale by the growth shift (compounded) and the margin shift
       let k = 1;
       for (let t = 0; t < N; t++) {
-        k *= (1 + m.growth[t] + dg) / (1 + m.growth[t]);
+        const g1 = 1 + m.growth[t];
+        if (g1 !== 0) k *= (g1 + dg) / g1;
         const mt = m.margin && DL.isNum(m.margin[t]) && m.margin[t] !== 0 ? (m.margin[t] + dm) / m.margin[t] : 1;
         out.push(m.fcf[t] * k * mt);
       }
@@ -84,9 +85,10 @@
     const one = (key, base, lowVal, highVal, fallbackDown, fallbackUp, higherIsGood) => {
       let down, up, from = "your bear/bull cases";
       // "down" = distance toward the bad case, "up" = toward the good case
-      if (DL.isNum(lowVal) && DL.isNum(highVal) && DL.isNum(base)) {
-        down = Math.abs(base - lowVal); up = Math.abs(highVal - base);
-        if (!(down > 0)) down = fallbackDown;
+      if ((DL.isNum(lowVal) || DL.isNum(highVal)) && DL.isNum(base)) {
+        down = DL.isNum(lowVal) ? Math.abs(base - lowVal) : 0;
+        up = DL.isNum(highVal) ? Math.abs(highVal - base) : 0;
+        if (!(down > 0)) down = fallbackDown; // a case that doesn't move this input
         if (!(up > 0)) up = fallbackUp;
       } else { down = fallbackDown; up = fallbackUp; from = "a standard range (no bear/bull found)"; }
       r[key] = { base, sdDown: down / Z90, sdUp: up / Z90, higherIsGood, from, low: higherIsGood ? base - down : base + down, high: higherIsGood ? base + up : base - up };
@@ -148,8 +150,25 @@
     return g0 + (lo + hi) / 2;
   };
 
-  /* Reverse DCF for the Market check: yearly FCF growth for `years` that makes the
-     present value of cash flows equal enterprise value, at required return r. */
+  /* What a reverse DCF should compare. Reported free cash flow is after interest, so it
+     belongs to shareholders only; the whole business (enterprise value) also pays lenders.
+     - Most companies: add back after-tax interest and compare with enterprise value.
+     - Banks, insurers and brokers: interest is a running cost, so compare free cash flow
+       with market value.
+     - No interest figure but real net debt: compare with market value too, rather than
+       set cash flow after interest against debt as well. */
+  E.TAX = 0.21; // US federal corporate rate
+  E.reverseInputs = (co, sector) => {
+    if (!co || !DL.isNum(co.fcf_ttm)) return { cash: null, target: null, basis: null };
+    const equity = { cash: co.fcf_ttm, target: DL.isNum(co.mcap) ? co.mcap : null, basis: "equity", addBack: 0 };
+    if (sector === "Financials" || !DL.isNum(co.net_debt) || !DL.isNum(co.mcap)) return equity;
+    if (!DL.isNum(co.interest)) return co.net_debt > 0 ? equity : { cash: co.fcf_ttm, target: co.mcap + co.net_debt, basis: "firm", addBack: 0 };
+    const addBack = Math.max(0, co.interest) * (1 - E.TAX);
+    return { cash: co.fcf_ttm + addBack, target: co.mcap + co.net_debt, basis: "firm", addBack };
+  };
+
+  /* Reverse DCF for the Market check: yearly cash-flow growth for `years` that makes the
+     present value of cash flows equal the target value, at required return r. */
   E.reverse = (fcf0, ev, r, tg, years) => {
     years = years || 10;
     if (!DL.isNum(fcf0) || !DL.isNum(ev) || !DL.isNum(r)) return { g: null, why: "missing numbers" };

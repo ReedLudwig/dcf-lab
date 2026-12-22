@@ -15,7 +15,9 @@
 
   const norm = (s) => String(s).toLowerCase().replace(/[–—]/g, "-").replace(/[:*]/g, "").replace(/\s+/g, " ").trim();
 
-  /* Text like "8.5%", "$1,234.5", "(120)", "1.2x" -> {v, pct} */
+  const MULT = { k: 1e3, m: 1e6, mm: 1e6, b: 1e9, bn: 1e9 };
+  /* Text like "8.5%", "$1,234.5", "(120)", "1.2x", "$1.1B" -> {v, pct, mult}.
+     mult (1e3/1e6/1e9) means the cell states its own unit. */
   const parseText = (s) => {
     const t = String(s).trim();
     const m = t.match(/^\(?\s*-?\$?\s*-?[\d,]*\.?\d+\s*(%|x|mm|m|bn|b|k)?\s*\)?$/i);
@@ -26,7 +28,7 @@
     const suf = (m[1] || "").toLowerCase();
     let v = neg ? -num : num;
     if (suf === "%") return { v: v / 100, pct: true };
-    return { v, pct: false };
+    return { v, pct: false, mult: MULT[suf] || null };
   };
 
   /* Sheet -> grid of cells {v, n (number or null), pct, addr} */
@@ -43,10 +45,14 @@
         const cell = ws[addr];
         if (!cell) { row[c] = null; continue; }
         if (cell.f && cell.v === undefined) missingCalc++;
-        let n = null, pct = false;
-        if (cell.t === "n" && Number.isFinite(cell.v)) { n = cell.v; pct = /%/.test(cell.z || "") || /%$/.test(cell.w || ""); }
-        else if (cell.t === "s") { const p = parseText(cell.v); if (p) { n = p.v; pct = p.pct; } }
-        row[c] = { v: cell.v, n, pct, addr, text: cell.t === "s" && !parseText(cell.v) ? String(cell.v) : null };
+        let n = null, pct = false, mult = null, year = null;
+        if (cell.t === "n" && Number.isFinite(cell.v)) {
+          n = cell.v; pct = /%/.test(cell.z || "") || /%$/.test(cell.w || "");
+          // a real Excel date in a header (12/31/2026, Dec-26)
+          if (!pct && cell.v > 32000 && cell.v < 74000 && XLSX.SSF.is_date(cell.z || "")) { const d = XLSX.SSF.parse_date_code(cell.v); if (d) { year = d.y; n = null; } }
+          else if (/^(FY)?\d{4}\s*[AE]$/i.test((cell.w || "").trim())) year = cell.w.trim(); // 2026 formatted to show as 2026E
+        } else if (cell.t === "s") { const p = parseText(cell.v); if (p) { n = p.v; pct = p.pct; mult = p.mult; } }
+        row[c] = { v: cell.v, n, pct, mult, year, addr, text: cell.t === "s" && !parseText(cell.v) ? String(cell.v) : null };
       }
       rows.push(row);
     }
@@ -109,11 +115,19 @@
   };
   const PCT_KEYS = new Set(["growth", "fcfGrowth", "fcfMargin", "ebitMargin", "tax", "wacc", "tg"]);
   const asRate = (c) => (c.pct ? c.n : Math.abs(c.n) > 1 && Math.abs(c.n) <= 100 ? c.n / 100 : c.n);
+  /* A whole row of rates shares one unit: in "12, 8, 0.9" the 0.9 is 0.9%, not 90%. */
+  const asRates = (cells) => {
+    const plain = cells.filter((c) => !c.pct);
+    const whole = plain.some((c) => Math.abs(c.n) > 1) && plain.every((c) => Math.abs(c.n) <= 100);
+    return cells.map((c) => (c.pct ? c.n : whole ? c.n / 100 : c.n));
+  };
 
   const yearOf = (cell) => {
     if (!cell) return null;
-    if (cell.n != null && Number.isInteger(cell.n) && cell.n >= 1990 && cell.n <= 2100 && !cell.pct) return { y: cell.n, est: null };
-    const s = String(cell.v == null ? "" : cell.v).trim();
+    if (typeof cell.year === "number") return { y: cell.year, est: null };
+    if (!cell.year && cell.n != null && Number.isInteger(cell.n) && cell.n >= 1990 && cell.n <= 2100 && !cell.pct) return { y: cell.n, est: null };
+    if (!cell.year && typeof cell.v === "number") return null; // 10, 11, 12 are numbers, not 2010-2012
+    const s = String(cell.year || (cell.v == null ? "" : cell.v)).trim();
     const m = s.match(/^(?:fy|cy)?\s*'?(\d{4}|\d{2})\s*([aefpb]|est\.?|act\.?|proj\.?|forecast)?$/i);
     if (!m) return null;
     let y = +m[1];
@@ -137,8 +151,16 @@
     const flagged = best.cols.some((c) => c.est !== null);
     let proj = best.cols.filter((c) => (flagged ? c.est === true : true));
     let actual = flagged ? best.cols.filter((c) => c.est === false) : [];
-    if (!flagged && best.cols.length >= 6) { actual = [best.cols[0]]; proj = best.cols.slice(1); }
-    return { ri: best.ri, proj, actual, flagged };
+    let guessed = false;
+    if (!flagged && best.cols.length >= 6) {
+      // no A/E marks: years before this one are history when there are several of them
+      // and at least three years are left to forecast; otherwise only the first is
+      const past = best.cols.filter((c) => c.y < new Date().getFullYear());
+      const cut = past.length >= 2 && best.cols.length - past.length >= 3 ? past.length : 1;
+      actual = best.cols.slice(0, cut); proj = best.cols.slice(cut);
+      guessed = cut > 1;
+    }
+    return { ri: best.ri, proj, actual, flagged, guessed };
   };
 
   const labelOf = (row) => {
@@ -204,17 +226,19 @@
 
   /* Pick numbers out of a hit: projections (by year header) or the first number. */
   const series = (scan, hit, key) => {
-    const conv = (c) => (PCT_KEYS.has(key) ? asRate(c) : c.n);
+    const convAll = (cs) => (PCT_KEYS.has(key) ? asRates(cs) : cs.map((c) => c.n));
     if (scan.yh && scan.yh.proj.length) {
       const byCol = new Map(hit.nums.map((c) => [c.ci, c]));
-      const proj = scan.yh.proj.map((p) => byCol.get(p.ci)).filter(Boolean).map(conv);
+      const proj = scan.yh.proj.map((p) => byCol.get(p.ci)).filter(Boolean);
       const lastActualCol = scan.yh.actual.length ? scan.yh.actual[scan.yh.actual.length - 1].ci
         : scan.yh.proj[0].ci - 1;
       const a = byCol.get(lastActualCol);
-      if (proj.length >= 2) return { proj, base: a ? conv(a) : null };
+      if (proj.length >= 2) return { proj: convAll(proj), base: a ? convAll([a].concat(proj))[0] : null };
     }
-    return { proj: hit.nums.map(conv), base: null, noHeader: true };
+    return { proj: convAll(hit.nums), base: null, noHeader: true };
   };
+  // without a year header a row may still include the starting year; keep the forecast part
+  const tail = (s, n) => (s.noHeader && s.proj.length === n + 1 ? s.proj.slice(1) : s.proj);
   const scalar = (hit, key) => { const c = hit.nums[0]; return PCT_KEYS.has(key) ? asRate(c) : c.n; };
 
   const bestHit = (scans, key, wantSeries) => {
@@ -237,14 +261,17 @@
     m.ticker = tk ? tk.text.replace(/\s+(US|UN|UW|UQ)?\s*EQUITY$/i, "").replace(".", "-") : (main.map((s) => s.tickerGuess).find(Boolean) || null);
     if (tk) m.found.ticker = `${tk.addr}`;
     if (!m.ticker && filename) {
-      const parts = filename.replace(/\.[^.]+$/, "").split(/[^A-Za-z.\-]+/).filter(Boolean);
-      const hit = parts.map((p) => p.toUpperCase().replace(".", "-")).find((p) => DL.data.sectors[p] && p.length >= 1 && !/^(DCF|MODEL|FINAL|V\d)$/.test(p));
+      let parts = filename.replace(/\.[^.]+$/, "").split(/[^A-Za-z.\-]+/).filter(Boolean);
+      const caps = parts.filter((p) => p === p.toUpperCase()); // "All in model UNP": UNP, not ALL
+      if (caps.length) parts = caps.concat(parts);
+      const hit = parts.map((p) => p.toUpperCase().replace(".", "-")).find((p) => DL.data.sectors[p] && !/^(DCF|MODEL|FINAL|V\d)$/.test(p));
       if (hit) { m.ticker = hit; m.found.ticker = "file name"; }
     }
 
     const rev = bestHit(main, "revenue", true), fcf = bestHit(main, "fcf", true), gr = bestHit(main, "growth", true);
     const fgr = bestHit(main, "fcfGrowth", true), fm = bestHit(main, "fcfMargin", true), em = bestHit(main, "ebitMargin", true);
-    const revS = rev && series(rev.sc, rev.h, "revenue"), fcfS = fcf && series(fcf.sc, fcf.h, "fcf");
+    const revS = rev && series(rev.sc, rev.h, "revenue");
+    let fcfS = fcf && series(fcf.sc, fcf.h, "fcf");
     let growth = gr ? series(gr.sc, gr.h, "growth").proj : null;
 
     if (revS && revS.proj.length >= 2) {
@@ -255,8 +282,17 @@
         if (growth && proj.length === growth.length + 1) { base = proj[0]; proj = proj.slice(1); }
         else if (growth && growth.length === proj.length) base = proj[0] / (1 + growth[0]);
         else { base = proj[0]; proj = proj.slice(1); }
+        // the cash-flow row starts in the same column, so drop its first year too
+        if (fcfS && fcfS.noHeader && fcfS.proj.length === proj.length + 1) fcfS = { ...fcfS, proj: fcfS.proj.slice(1) };
       }
       if (!DL.isNum(base) && growth && growth.length >= proj.length) base = proj[0] / (1 + growth[0]);
+      if (!DL.isNum(base) || base === 0) {
+        // no actual year in the sheet: assume year one grows like year two
+        const g2 = proj[0] ? proj[1] / proj[0] - 1 : 0;
+        base = proj[0] / (1 + g2);
+        m.notes.push(`No actual (last reported) year found, so year one is assumed to grow like year two (${DL.pct(g2)}). Check the starting revenue.`);
+      }
+      if (rev.sc.yh && rev.sc.yh.guessed) m.notes.push(`Years aren't marked actual or estimate, so everything before ${rev.sc.yh.proj[0].y} is read as history`);
       m.base = base;
       m.revenue = proj;
       if (!growth || growth.length !== proj.length) {
@@ -270,11 +306,11 @@
         m.margin = fcfS.proj.map((f, i) => f / proj[i]);
         m.found.fcf = where(fcf);
       } else if (fm) {
-        const s = series(fm.sc, fm.h, "fcfMargin").proj;
+        const s = tail(series(fm.sc, fm.h, "fcfMargin"), proj.length);
         m.margin = proj.map((_, i) => (DL.isNum(s[i]) ? s[i] : s[s.length - 1]));
         m.found.margin = where(fm);
       } else if (em) {
-        const s = series(em.sc, em.h, "ebitMargin").proj;
+        const s = tail(series(em.sc, em.h, "ebitMargin"), proj.length);
         const tx = bestHit(main, "tax", false);
         const tax = tx ? scalar(tx.h, "tax") : 0.21;
         m.margin = proj.map((_, i) => (DL.isNum(s[i]) ? s[i] : s[s.length - 1]) * (1 - tax));
@@ -293,26 +329,51 @@
       m.fcf = proj;
       const fg = fgr ? series(fgr.sc, fgr.h, "fcfGrowth").proj : growth;
       if (fg && fg.length === proj.length) { m.growth = fg; if (fgr) m.found.growth = where(fgr); }
-      else m.growth = proj.map((v, i) => v / (i === 0 ? base : proj[i - 1]) - 1);
+      else {
+        let flat = false;
+        m.growth = proj.map((v, i) => {
+          const prev = i === 0 ? base : proj[i - 1];
+          if (prev > 0 && v > 0) return v / prev - 1;
+          flat = true; // a growth rate means nothing when cash flow is negative or missing
+          return 0;
+        });
+        if (flat) m.notes.push("Some years have no meaningful growth rate (negative or missing cash flow), so those show 0%. The cash flows themselves are used as given.");
+      }
       m.base = DL.isNum(base) ? base : proj[0] / (1 + m.growth[0]);
     } else {
       return null;
     }
 
-    const sc = (key) => { const b = bestHit(main, key, false); if (b) { m.found[key] = where(b); return scalar(b.h, key); } return null; };
+    m.abs = {}; // numbers whose cell says its own unit ("$1.1B"): already in dollars / shares
+    const sc = (key) => {
+      const b = bestHit(main, key, false);
+      if (!b) return null;
+      m.found[key] = where(b);
+      const c = b.h.nums[0];
+      if (c.mult) { m.abs[key] = true; return c.n * c.mult; }
+      return scalar(b.h, key);
+    };
     m.wacc = sc("wacc");
     m.tg = sc("tg");
     m.shares = sc("shares");
     const nd = sc("netDebt");
-    if (nd != null) m.netDebt = nd;
-    else {
+    if (nd != null) {
+      m.netDebt = nd;
+      // "Less: net debt (1,100)" is a subtraction written as a negative, not net cash
+      if (nd < 0 && /^\s*less\b/i.test(bestHit(main, "netDebt", false).h.label)) {
+        m.netDebt = -nd;
+        m.notes.push("The sheet subtracts net debt as a negative number, so it is read as debt. If the company really has net cash, enter it below with a minus sign.");
+      }
+    } else {
       const d = sc("debt"), c = sc("cash");
       if (d != null || c != null) {
-        m.netDebt = (d || 0) - Math.abs(c || 0);
-        m.notes.push("Net debt = debt - cash from the sheet");
+        // debt and cash can state different units; bring both to dollars when either does
+        const unit = (k) => (m.abs[k] ? 1 : m.abs.debt || m.abs.cash ? main.map((s) => s.moneyUnit).find(Boolean) || 1e6 : 1);
+        m.netDebt = Math.abs(d || 0) * unit("debt") - Math.abs(c || 0) * unit("cash");
+        if (m.abs.debt || m.abs.cash) m.abs.netDebt = true;
+        m.notes.push(d == null ? "Only cash was found in the sheet, so net debt = minus cash" : c == null ? "Only debt was found in the sheet, so net debt = debt" : "Net debt = debt - cash from the sheet");
       }
     }
-    // labels like "Less: net debt" are sometimes entered as negative numbers
     m.sheetValue = sc("value");
     m.sheetPrice = sc("price");
     m.moneyUnit = main.map((s) => s.moneyUnit).find(Boolean) || null;
@@ -329,7 +390,14 @@
         const cell = row && row[col];
         if (cell && cell.n != null) {
           const k = key === "fcfMargin" || key === "ebitMargin" ? "margin" : key;
-          if (out[k] == null) out[k] = asRate(cell);
+          if (out[k] != null) continue;
+          const v = asRate(cell);
+          if (key !== "ebitMargin") { out[k] = v; continue; }
+          // the cases give operating margins but the model runs on cash margins: scale
+          // them by the model's cash margin / the base case's operating margin
+          const bc = cols.base != null ? row[cols.base] : null, base = bc && bc.n != null ? asRate(bc) : null;
+          const own = mean((m.margin || []).filter(DL.isNum));
+          if (base > 0 && own > 0) out[k] = (v * own) / base;
         }
       }
       return out;

@@ -11,6 +11,7 @@
   --accent-ink: #1757ac;
   --accent-soft: #e8f1fc;
   --series-1: #257de0;
+  --series-2: #c96a14;
   --series-bench: #80868e;
   --warn: #fbb315;
   --warn-soft: #fff6df;
@@ -95,8 +96,8 @@ button.btn, label.btn {
   border-radius: 8px; padding: 7px 13px; border: 1px solid var(--rule); background: var(--card); color: var(--ink);
 }
 button.btn:hover, label.btn:hover { border-color: #cfcabe; }
-button.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.btn.primary:hover { background: var(--accent-ink); }
+button.btn.primary, label.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.btn.primary:hover, label.btn.primary:hover { background: var(--accent-ink); }
 button.btn.small { font-size: 12.5px; padding: 4px 9px; }
 button.link { appearance: none; border: 0; background: none; color: var(--accent-ink); cursor: pointer; font: inherit; padding: 0; text-decoration: underline; }
 input[type=text], input[type=number], textarea, select {
@@ -195,11 +196,27 @@ footer .wrap { display: flex; gap: 16px; justify-content: space-between; flex-wr
   .masthead .wrap { flex-wrap: wrap; }
   nav.tabs { margin-left: 0; }
 }
+@media (max-width: 560px) {
+  .wrap { padding: 0 16px; }
+  .masthead .wrap { gap: 4px; }
+  nav.tabs { width: 100%; }
+  nav.tabs button { flex: 1; padding: 8px 4px 10px; }
+  .headline .v { font-size: 22px; }
+  .stock-body, .stock-head, .card { padding-left: 14px; padding-right: 14px; }
+  .stock-body { overflow-x: auto; }
+  .checks li { grid-template-columns: 22px 1fr; }
+  .checks li > div:last-child:empty { display: none; }
+  .checks li > div:last-child { grid-column: 2; }
+  .where { display: none; }
+  table.t input[type=number] { width: 84px; }
+}
 
 /* horizontal bars */
 .hbars { display: grid; gap: 7px; }
 .hb, .pair { display: grid; grid-template-columns: minmax(60px, 150px) minmax(60px, 1fr) minmax(48px, auto); gap: 10px; align-items: center; font-size: 13.5px; }
-.grid3 .hb { grid-template-columns: minmax(60px, 42%) minmax(50px, 1fr) minmax(44px, auto); }
+.grid3 .hb { grid-template-columns: minmax(60px, 40%) minmax(50px, 1fr) 76px; }
+.nowrap { white-space: nowrap; }
+.nowrap input[type=number] { width: 66px; padding: 5px 7px; }
 .hb-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hb-track { position: relative; height: 12px; background: var(--rule-2); border-radius: 4px; }
 .hb-track.thin { height: 7px; margin: 2px 0; }
